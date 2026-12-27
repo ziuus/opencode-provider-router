@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, readFile, rm, chmod } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import plugin, { runProviderStatus } from "../dist/index.js";
+import entry, { plugin, PROVIDER_MODEL_MAP } from "../dist/index.js";
 
 // Test actual compiled OpenCode plugin hooks with one synthetic helper. No user
 // configuration, inference, remote API or live provider is accessed.
@@ -20,8 +20,28 @@ test("actual tool does not probe unless requested, and status helper is invoked 
     process.env.OPENCODE_PROVIDER_STATUS_SCRIPT = executable;
     process.env.ROUTER_FIXTURE_MARKER = marker;
     delete process.env.ROUTER_FIXTURE_MODE;
-    const hooks = await plugin({} as never);
+    assert.equal(entry.id, "opencode-provider-router");
+    assert.equal(entry.server, plugin);
+    assert.ok(PROVIDER_MODEL_MAP["google/gemini-3.1-pro-preview"]);
+    const hooks = await entry.server({} as never);
     const tool = hooks.tool!;
+    assert.equal(tool.check_providers, undefined, "status sibling's tool name must not collide by default");
+    const legacy = (await entry.server({} as never, { legacy_check_providers: true })).tool!;
+    assert.equal(legacy.check_providers, legacy.router_check_providers);
+    for (const name of ["router_check_providers", "get_quota"]) {
+      for (const args of [{}, { probe: false }, { force: true }, { probe: true, force: true }]) {
+        assert.match(JSON.parse(await tool[name].execute(args as never, {} as never)).error, /probe|refresh/i);
+      }
+    }
+    assert.match(JSON.parse(await legacy.check_providers.execute({} as never, {} as never)).error, /probe/i);
+    await assert.rejects(readFile(marker), /ENOENT/);
+    // The compatibility alias is also opt-in per call.
+    assert.equal(JSON.parse(await legacy.check_providers.execute({ probe: true } as never, {} as never)).ollama.available, true);
+    assert.deepEqual((await readFile(marker, "utf8")).trim().split("\n").map(JSON.parse), [["--json"]]);
+    await rm(marker);
+    assert.equal(JSON.parse(await tool.router_check_providers.execute({ probe: true } as never, {} as never)).ollama.available, true);
+    assert.deepEqual((await readFile(marker, "utf8")).trim().split("\n").map(JSON.parse), [["--json"]]);
+    await rm(marker);
     const invoke = (name: string, args: Record<string, unknown>) => tool[name].execute(args as never, {} as never).then(JSON.parse);
     const base = { task_type: "coding", complexity: "simple" };
     // No status supplied => no helper call and no speculative route.
@@ -44,10 +64,10 @@ test("actual tool does not probe unless requested, and status helper is invoked 
       result = await invoke("route_task", { ...base, probe_status: true, allowed_providers: ["google"] });
       assert.equal(result.available, false);
       assert.equal(result.model, undefined);
-      assert.ok((await invoke("get_quota", {})).error);
+      assert.ok((await invoke("get_quota", { probe: true })).error);
     }
     delete process.env.ROUTER_FIXTURE_MODE;
-    assert.equal((await invoke("get_quota", {})).google.quota_left, 0);
+    assert.equal((await invoke("get_quota", { probe: true })).google.quota_left, 0);
     // Invalid explicit status is not replaced by a probe or a speculative route.
     const count = (await readFile(marker,"utf8")).trim().split("\n").length;
     result = await invoke("route_task", { ...base, status_json: '{"error":"fixture"}', probe_status: true, allowed_providers: ["google"] });

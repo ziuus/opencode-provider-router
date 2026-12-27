@@ -1,4 +1,4 @@
-import { tool, type PluginInput, type Hooks } from "@opencode-ai/plugin";
+import { tool, type Plugin, type PluginModule } from "@opencode-ai/plugin";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { homedir } from "node:os";
@@ -23,7 +23,8 @@ function parseStatus(raw: string): ProviderStatus | null {
 
 // Explicit status checking only. The external helper is not bundled, and may
 // itself contact providers. Never invoke it automatically to route a task.
-export async function runProviderStatus(_force: boolean = false): Promise<string> {
+export async function runProviderStatus(force: boolean = false): Promise<string> {
+  if (force) return JSON.stringify({ error: "Force refresh is unsupported by the helper contract; no probe performed.", billing_verified: false });
   const path = process.env.OPENCODE_PROVIDER_STATUS_SCRIPT || join(homedir(), "bin", "provider-status");
   if (!isAbsolute(path)) return JSON.stringify({ error: "Status helper path must be absolute." });
   try {
@@ -233,7 +234,26 @@ export function routeTask(
   return unavailable(`No available provider/model confirmed for ${taskType}/${complexity}. Provide a positive status with listed models, explicitly allow eligible remote providers, or specify a configured local Ollama model.`);
 }
 
-const plugin = async (_input: PluginInput): Promise<Hooks> => ({
+// The status sibling also has a check_providers tool. Do not register that
+// shared name by default: hosts resolve duplicate names by plugin order.
+const probeRequired = () => JSON.stringify({
+  error: "No provider check performed. Explicitly authorize the local helper probe with probe=true.",
+  billing_verified: false,
+});
+const statusTool = tool({
+  description: "Read status from the trusted local helper only after explicit user authorization. The helper may contact providers; set probe=true only with that authorization. The result does not verify billing.",
+  args: {
+    probe: tool.schema.boolean().optional().default(false),
+    force: tool.schema.boolean().optional().default(false),
+  },
+  execute: async (args) => {
+    if (args.probe !== true) return probeRequired();
+    return await runProviderStatus(args.force === true);
+  },
+});
+
+// Keep the callable entrypoint available to direct SDK/Node consumers.
+export const plugin: Plugin = async (_input, options) => ({
   tool: {
     route_task: tool({
       description:
@@ -260,25 +280,22 @@ const plugin = async (_input: PluginInput): Promise<Hooks> => ({
       },
     }),
 
-    check_providers: tool({
-      description:
-        "Check availability and quota of all AI providers (Copilot, Ollama, OpenRouter, Google, Groq, Mistral, OpenAI). Returns JSON with provider status.",
-      args: {
-        force: tool.schema.boolean().optional().default(false),
-      },
-      execute: async (args) => {
-        return await runProviderStatus(args.force ?? false);
-      },
-    }),
+    router_check_providers: statusTool,
+    // Optional compatibility alias for standalone deployments only. The
+    // alias is the identical fail-closed tool, not a second probe path.
+    ...(options?.legacy_check_providers === true ? { check_providers: statusTool } : {}),
 
     get_quota: tool({
       description:
-        "Get quota summary for all providers. Returns Copilot %, Groq/Mistral status, OpenAI status, etc.",
+        "Report observed quota fields from the trusted helper only after explicit user authorization (probe=true). The helper may contact providers; quota is not billing verification.",
       args: {
+        probe: tool.schema.boolean().optional().default(false),
         force: tool.schema.boolean().optional().default(false),
       },
       execute: async (args) => {
-        const raw = await runProviderStatus(args.force ?? false);
+        if (args.probe !== true) return probeRequired();
+        if (args.force === true) return await runProviderStatus(true);
+        const raw = await runProviderStatus();
         const status = parseStatus(raw);
         if (!status) return JSON.stringify({ error: "Provider status unavailable; quota unknown." });
         const quota: Record<string, unknown> = Object.create(null);
@@ -294,4 +311,7 @@ const plugin = async (_input: PluginInput): Promise<Hooks> => ({
   },
 });
 
-export default plugin;
+// OpenCode 1.14.48 recognizes the explicit module shape and ignores
+// unrelated named exports; the legacy function-only scan cannot load our
+// public routing constants. Preserve those exports and the named callable.
+export default { id: "opencode-provider-router", server: plugin } satisfies PluginModule;

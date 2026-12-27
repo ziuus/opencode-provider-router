@@ -43,7 +43,7 @@ setTimeout(() => process.exit(0), 2500);
     childProcess.execFile = fixtureExecFile as typeof oldExecFile;
     syncBuiltinESMExports();
     process.env.OPENCODE_PROVIDER_STATUS_SCRIPT = executable;
-    const { runProviderStatus, default: plugin } = await import("../dist/index.js");
+    const { runProviderStatus, plugin } = await import("../dist/index.js");
     const hooks = await plugin({} as never);
     const result = JSON.parse(await hooks.tool!.route_task.execute({ task_type: "coding", complexity: "simple" } as never, {} as never));
     assert.equal(result.available, false);
