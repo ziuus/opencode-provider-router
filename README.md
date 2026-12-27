@@ -44,7 +44,7 @@ Only after you have confirmed your own account's model access and costs, set `al
 
 ### Status helper and quota
 
-The external `provider-status` executable is **not included**. Only explicitly chosen status checks run it, using the fixed `--json` argument without a shell. Set `OPENCODE_PROVIDER_STATUS_SCRIPT` to a trusted absolute executable path, or the legacy default `~/bin/provider-status` is used when explicitly requested. The helper should return a sanitized JSON object keyed by provider name with `available` boolean, string `models` list, and any known numeric `quota_left` or `quota_pct`. Its own refresh and network behavior are your responsibility. The legacy `force` parameter is retained but does not change the helper's arguments.
+The external `provider-status` executable is **not included**. Only explicitly chosen status checks run it, using the fixed `--json` argument without a shell. Set `OPENCODE_PROVIDER_STATUS_SCRIPT` to a trusted absolute executable path, or the legacy default `~/bin/provider-status` is used when explicitly requested. The helper should return a sanitized JSON object keyed by provider name with `available` boolean, string `models` list, and any known numeric `quota_left` or `quota_pct`. Its own refresh and network behavior are your responsibility. An expired timeout sends SIGKILL to the direct helper process after 30 seconds; it does not guarantee termination of descendant processes or a global wall-clock deadline. The legacy `force` parameter is retained but does not change the helper's arguments.
 
 - `check_providers`: explicitly query the status helper.
 - `get_quota`: explicitly query the helper and report observed quota fields, or an error when the helper fails.

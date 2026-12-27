@@ -29,6 +29,8 @@ export async function runProviderStatus(_force: boolean = false): Promise<string
   try {
     const { stdout } = await execFileAsync(path, ["--json"], {
       timeout: 30_000,
+      // The direct child must not keep an explicit probe pending by ignoring SIGTERM.
+      killSignal: "SIGKILL",
       maxBuffer: 1024 * 1024,
       encoding: "utf8",
     });
